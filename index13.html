@@ -1,0 +1,230 @@
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Rialo Giant Runner</title>
+<style>
+  :root {
+    --bg: #C9A35D;
+    --panel: #ffffffcc;
+    --accent: #ff6b6b;
+    --muted: #9aa4b2;
+    --bar-bg: #e6eef6;
+    --bar-fill: #3ea6ff;
+    font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial;
+  }
+
+  html, body {height: 100%;margin: 0;background: var(--bg);}
+  .wrap {display: flex;flex-direction: column;align-items: center;gap: 12px;padding: 18px;box-sizing: border-box;height: 100%;}
+  header {width: 100%;max-width: 420px;display: flex;justify-content: space-between;align-items: center;}
+  header h1 {margin: 0;font-size: 18px;letter-spacing: 0.6px;}
+  .panel {width: 100%;max-width: 420px;background: var(--panel);border-radius: 14px;padding: 12px;box-shadow: 0 6px 18px rgba(12, 20, 40, 0.08);display: flex;flex-direction: column;gap: 10px;box-sizing: border-box;}
+  .game-area {position: relative;border-radius: 10px;overflow: hidden;background: #C9A35D;height: 560px;display: flex;align-items: flex-end;justify-content: center;}
+  canvas {display: block;background: #C9A35D;width: 100%;height: 100%;}
+  .hud {display: flex;justify-content: space-between;align-items: center;}
+  .hud .left {display: flex;gap: 8px;align-items: center;}
+  .badge {background: rgba(255, 255, 255, 0.7);padding: 6px 10px;border-radius: 9px;font-weight: 600;display: flex;gap: 8px;align-items: center;}
+  .controls {display: flex;gap: 8px;align-items: center;}
+  button {background: #ffffff;border: none;padding: 8px 12px;border-radius: 10px;box-shadow: 0 2px 6px rgba(10, 20, 40, 0.06);font-weight: 600;cursor: pointer;}
+  button.secondary {background: #f2f6fb;border-radius: 10px;color: #2b4b63;}
+  .big-btn {padding: 10px 14px;border-radius: 12px;font-size: 15px;}
+  .status-row {display: flex;gap: 10px;align-items: center;}
+  .progress-wrap {height: 10px;background: var(--bar-bg);border-radius: 99px;overflow: hidden;flex: 1;display: flex;align-items: center;}
+  .progress-fill {height: 100%;width: 0%;background: var(--bar-fill);box-shadow: 0 3px 10px rgba(62, 166, 255, 0.28);transition: width 120ms linear;}
+  .touch-controls {display: flex;justify-content: center;gap: 12px;margin-top: 8px;}
+  .touch-button {width: 64px;height: 64px;border-radius: 999px;background: rgba(255, 255, 255, 0.95);display: flex;align-items: center;justify-content: center;font-weight: 700;box-shadow: 0 6px 18px rgba(10, 20, 40, 0.06);user-select: none;touch-action: none;}
+  .meta {color: var(--muted);font-size: 13px;text-align: center;margin-top: 6px;}
+  @media (max-width: 520px){.game-area{height:64vh;}.touch-button{width:56px;height:56px;}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Rialo Giant Runner</h1>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <div class="badge">Level <strong id="level">1</strong></div>
+      <div class="badge">Score <strong id="score">0</strong></div>
+    </div>
+  </header>
+
+  <div class="panel">
+    <div class="hud">
+      <div class="left">
+        <div class="badge">👥 <span id="collected">0</span></div>
+        <div class="badge">🔑 <span id="keys">0</span></div>
+      </div>
+      <div class="status-row" style="flex:1;margin-left:12px;">
+        <div style="width:70px;text-align:center" id="gamestateLabel">Ready</div>
+        <div class="progress-wrap" aria-hidden="true" style="margin-left:10px">
+          <div class="progress-fill" id="progress"></div>
+        </div>
+      </div>
+      <div class="controls">
+        <button id="startBtn" class="big-btn">Start</button>
+        <button id="pauseBtn" class="secondary">Pause</button>
+        <button id="resetBtn" class="secondary">Reset</button>
+      </div>
+    </div>
+
+    <div class="game-area">
+      <canvas id="gameCanvas" width="400" height="560"></canvas>
+    </div>
+
+    <div class="touch-controls">
+      <div id="leftTouch" class="touch-button">◀</div>
+      <div id="rightTouch" class="touch-button">▶</div>
+    </div>
+
+    <div class="meta">Collect people, grow your crowd, and face the final boss at the end of each level!</div>
+  </div>
+</div>
+
+<audio id="gameAudio" src="rialo.m4a" loop></audio>
+
+<script>
+const heroImg = new Image(); heroImg.src = 'logo2.png';
+const bossImg = new Image(); bossImg.src = 'logo.png';
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+
+let cw, ch;
+function resizeCanvas(){
+  const ratio = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  canvas.width = rect.width * ratio;
+  canvas.height = rect.height * ratio;
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  cw = rect.width; ch = rect.height;
+}
+window.addEventListener('resize', resizeCanvas);
+resizeCanvas();
+
+const lanes = 3;
+let laneWidth = cw / lanes;
+const hero = { lane: 1, x: 0, y: 0, width: 64, height: 64 };
+let obstacles = [], collectibles = [], boss = null;
+let running = false, paused = false;
+let score = 0, level = 1, collected = 0, keys = 0, progress = 0;
+let lastSpawn = 0, spawnInterval = 900, lastTick = 0;
+
+const scoreEl = document.getElementById('score');
+const levelEl = document.getElementById('level');
+const collectedEl = document.getElementById('collected');
+const keysEl = document.getElementById('keys');
+const progressEl = document.getElementById('progress');
+const stateLabel = document.getElementById('gamestateLabel');
+const audio = document.getElementById('gameAudio');
+
+function laneCenter(l){ return (l + 0.5) * laneWidth; }
+function placeHero(){ hero.x = laneCenter(hero.lane) - hero.width/2; hero.y = ch - hero.height - 36; }
+placeHero();
+
+function resetGame(){
+  running=false; paused=false;
+  obstacles=[]; collectibles=[]; boss=null;
+  score=0; level=1; collected=0; keys=0; progress=0;
+  spawnInterval=900;
+  placeHero(); updateUI(); stateLabel.textContent='Ready';
+  audio.pause(); audio.currentTime=0;
+}
+resetGame();
+
+function startGame(){ 
+  if(!running){
+    running=true; paused=false;
+    lastTick=performance.now();
+    requestAnimationFrame(loop);
+    stateLabel.textContent='Playing';
+    audio.currentTime=0; audio.play();
+  }
+}
+
+function spawnEntity(){
+  const now=Date.now(); if(now-lastSpawn<spawnInterval)return; lastSpawn=now;
+  const lane=Math.floor(Math.random()*lanes);
+  if(Math.random()<0.6){
+    obstacles.push({lane,y:-60,w:60,h:60,speed:150+level*8,color:'#000'});
+  } else {
+    collectibles.push({lane,y:-40,size:32,speed:120+level*8,color:'#808080'});
+  }
+}
+
+function checkCollisions(dt){
+  for(const ob of obstacles) ob.y+=ob.speed*(dt/1000);
+  for(const c of collectibles) c.y+=c.speed*(dt/1000);
+
+  for(let i=obstacles.length-1;i>=0;i--){
+    const ob=obstacles[i];
+    if(ob.lane===hero.lane && ob.y+ob.h>hero.y && ob.y<hero.y+hero.height){
+      obstacles.splice(i,1); score=Math.max(0,score-20);
+    } else if(ob.y>ch+80) obstacles.splice(i,1);
+  }
+
+  for(let i=collectibles.length-1;i>=0;i--){
+    const c=collectibles[i];
+    if(c.lane===hero.lane && c.y+c.size>hero.y && c.y<hero.y+hero.height){
+      collected++; score+=20; collectibles.splice(i,1);
+    } else if(c.y>ch+80) collectibles.splice(i,1);
+  }
+
+  progress += (dt/1000)*(0.03+collected*0.004);
+  if(progress>=1 && !boss){ spawnBoss(); }
+  if(boss){ boss.y+=boss.speed*(dt/1000); if(boss.y>ch-200){ winLevel(); } }
+}
+
+function spawnBoss(){ boss={x:cw/2-100,y:-200,w:200,h:200,speed:80}; stateLabel.textContent='Boss Fight!'; }
+function winLevel(){ boss=null; progress=0; level++; keys+=(level%3===0)?1:0; score+=level*100; stateLabel.textContent='Level Up!'; setTimeout(()=>stateLabel.textContent='Ready',800); }
+
+function drawBackground(){ ctx.clearRect(0,0,cw,ch); ctx.fillStyle='#C9A35D'; ctx.fillRect(0,0,cw,ch); }
+function drawHero(){ const cx=laneCenter(hero.lane); ctx.drawImage(heroImg,cx-hero.width/2,hero.y,hero.width,hero.height); }
+function drawObstacles(){ for(const ob of obstacles){ const cx=laneCenter(ob.lane); ctx.fillStyle=ob.color; ctx.fillRect(cx-ob.w/2,ob.y,ob.w,ob.h);} }
+function drawCollectibles(){ for(const c of collectibles){ const cx=laneCenter(c.lane); ctx.fillStyle=c.color; ctx.beginPath(); ctx.arc(cx,c.y,8,0,Math.PI*2); ctx.fill();} }
+function drawBoss(){ if(!boss)return; ctx.drawImage(bossImg,boss.x,boss.y,boss.w,boss.h); }
+
+function updateUI(){
+  scoreEl.textContent=Math.floor(score);
+  levelEl.textContent=level;
+  collectedEl.textContent=collected;
+  keysEl.textContent=keys;
+  progressEl.style.width=Math.min(100,progress*100)+'%';
+}
+
+function loop(ts){
+  if(!running||paused)return;
+  const dt=ts-lastTick;lastTick=ts;
+  spawnEntity();checkCollisions(dt);
+  drawBackground();drawObstacles();drawCollectibles();drawHero();drawBoss();
+  updateUI();requestAnimationFrame(loop);
+}
+
+window.addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'&&hero.lane>0){hero.lane--;placeHero();}
+  if(e.key==='ArrowRight'&&hero.lane<lanes-1){hero.lane++;placeHero();}
+});
+
+document.getElementById('startBtn').onclick = startGame;
+document.getElementById('resetBtn').onclick = resetGame;
+document.getElementById('leftTouch').onclick=()=>{if(hero.lane>0){hero.lane--;placeHero();}};
+document.getElementById('rightTouch').onclick=()=>{if(hero.lane<lanes-1){hero.lane++;placeHero();}};
+
+// ✅ Pause + Continue toggle
+const pauseBtn = document.getElementById('pauseBtn');
+pauseBtn.onclick = function () {
+  if (!running) return;
+  if (!paused) {
+    paused = true;
+    stateLabel.textContent = 'Paused';
+    audio.pause();
+    pauseBtn.textContent = 'Continue';
+  } else {
+    paused = false;
+    stateLabel.textContent = 'Playing';
+    lastTick = performance.now();
+    requestAnimationFrame(loop);
+    audio.play();
+    pauseBtn.textContent = 'Pause';
+  }
+};
+</script>
+</body>
+</html>
